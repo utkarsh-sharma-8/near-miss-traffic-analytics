@@ -1,7 +1,7 @@
 MODEL = "yolo26n.pt"
 INPUT_VIDEO = "data/input/traffic.mp4"
 OUTPUT_VIDEO = "data/output/output.mp4"
-CONFIDENCE =0.4
+CONFIDENCE =0.25
 
 #COCO Classes
 ROAD_USER_CLASSES = [
