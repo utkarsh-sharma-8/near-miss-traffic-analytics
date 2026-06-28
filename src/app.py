@@ -1,58 +1,163 @@
-import cv2 
-from numpy import rint
-from sympy import fps
-from ultralytics import YOLO 
+import cv2
+
+from logger import logger
+
 from config import (
     MODEL,
     INPUT_VIDEO,
     OUTPUT_VIDEO,
     CONFIDENCE,
-    ROAD_USER_CLASSES
+    ROAD_USER_CLASSES,
+    PROXIMITY_THRESHOLD
 )
 
-def main():
-    model = YOLO(MODEL)
-    cap = cv2.VideoCapture(INPUT_VIDEO)
+from detector import (
+    load_model,
+    detect_and_track,
+)
 
-    if not cap.isOpened():
-        raise FileNotFoundError(f"Cannot open {INPUT_VIDEO}")
-    
-    width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
-    height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
-    fps=cap.get(cv2.CAP_PROP_FPS)
+from video import (
+    open_video,
+    get_video_properties,
+    create_video_writer,
+)
+
+from visualization import draw_frame
+
+from tracker_utils import update_tracked_objects
+
+from proximity import find_interacting_pairs
+
+from risk import calculate_risk
+
+from near_miss import detect_near_misses
+
+
+def main():
+
+    # Load YOLO model
+    model = load_model(MODEL)
+
+    # Open input video
+    cap = open_video(INPUT_VIDEO)
+
+    # Read video properties
+    width, height, fps = get_video_properties(cap)
 
     print(f"Width  : {width}")
-    print(f"Height : {height}") 
+    print(f"Height : {height}")
     print(f"FPS    : {fps}")
-    fourcc = cv2.VideoWriter_fourcc(*"mp4v")
-    
-    writer  =cv2.VideoWriter(
+
+    # Create output writer
+    writer = create_video_writer(
         OUTPUT_VIDEO,
-        fourcc,
+        width,
+        height,
         fps,
-        (width, height)
     )
+
     while True:
+
         success, frame = cap.read()
 
         if not success:
             print("Video Processing Complete.")
             break
-        results = model(
-            frame,conf=CONFIDENCE,classes = ROAD_USER_CLASSES
+
+        # -----------------------------
+        # Stage 1 : Detection + Tracking
+        # -----------------------------
+        results = detect_and_track(
+            model,
+            frame,
+            CONFIDENCE,
+            ROAD_USER_CLASSES,
         )
-        annotated = results[0].plot()
-        cv2.imshow("Detection", annotated)
+
+        # -----------------------------
+        # Stage 2 : Update tracked objects
+        # -----------------------------
+        tracked_objects = update_tracked_objects(
+            results,
+            model
+        )
+
+        # -----------------------------
+        # Stage 3 : Proximity Detection
+        # -----------------------------
+        pairs = find_interacting_pairs(
+            tracked_objects,
+            PROXIMITY_THRESHOLD
+        )
+
+        # -----------------------------
+        # Stage 4 : Risk Analysis
+        # -----------------------------
+        risk_objects = []
+
+        for pair in pairs:
+
+            risk = calculate_risk(pair)
+
+            risk_objects.append(risk)
+
+        # -----------------------------
+        # Stage 5 : Near Miss Detection
+        # -----------------------------
+        events, near_miss_count, alert_timer = detect_near_misses(
+            risk_objects
+        )
+
+        # -----------------------------
+        # Optional Debug Output
+        # -----------------------------
+        for risk in risk_objects:
+
+            pair = risk["pair"]
+
+            logger.info(
+            f"{pair['class1']} ({pair['id1']}) "
+            f"<-> "
+            f"{pair['class2']} ({pair['id2']})"
+            )
+
+            logger.info(
+                f"Distance : {pair['distance']:.2f}px"
+            )
+
+            logger.info(
+                f"Risk : {risk['score']} ({risk['level']})"
+            )
+
+            logger.info("--------------------------------")
+
+        # -----------------------------
+        # Stage 6 : Visualization
+        # -----------------------------
+        annotated = draw_frame(
+            results,
+            risk_objects,
+            events,
+            near_miss_count,
+            alert_timer
+        )
+
+        cv2.imshow(
+            "Near Miss Traffic Analytics",
+            annotated
+        )
+
+        writer.write(annotated)
+
+        # Quit on pressing Q
         if cv2.waitKey(1) & 0xFF == ord("q"):
             break
-        writer.write(annotated)
+
+    # Cleanup
     cap.release()
     writer.release()
     cv2.destroyAllWindows()
-    # annotated = results[0].plot()
-    # this helps to show image as output the frame 
-    # cv2.imshow("Detection", annotated)
-    # cv2.waitKey(0)
-    # cv2.destroyAllWindows()
-if __name__ =="__main__":
+
+
+if __name__ == "__main__":
     main()
